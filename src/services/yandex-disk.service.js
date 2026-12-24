@@ -1,5 +1,4 @@
 const axios = require('axios');
-
 const YANDEX_DISK_API_URL = 'https://cloud-api.yandex.net/v1/disk';
 const YANDEX_DISK_BASE_PATH = 'Programming/Projects/Chatify';
 
@@ -14,31 +13,21 @@ function getToken() {
 }
 
 function getHeaders() {
-  return {
-    Authorization: `OAuth ${getToken()}`,
-    Accept: 'application/json',
-  };
+  return { Authorization: `OAuth ${getToken()}`, Accept: 'application/json' };
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 async function getDiskInfo() {
-  const response = await axios.get(YANDEX_DISK_API_URL, {
-    headers: getHeaders(),
-  });
+  const response = await axios.get(YANDEX_DISK_API_URL, { headers: getHeaders() });
 
   return response.data;
 }
 
 async function getUploadUrl(path, overwrite = true) {
-  const response = await axios.get(
-    `${YANDEX_DISK_API_URL}/resources/upload`,
-    {
-      headers: getHeaders(),
-      params: {
-        path,
-        overwrite,
-      },
-    }
-  );
+  const response = await axios.get(`${YANDEX_DISK_API_URL}/resources/upload`, { headers: getHeaders(), params: { path, overwrite } });
 
   return response.data;
 }
@@ -48,33 +37,51 @@ async function getDownloadUrl(path) {
     throw new Error('File path is required');
   }
 
-  const fullPath =  `${YANDEX_DISK_BASE_PATH}/${path}`;
+  const fullPath = `${YANDEX_DISK_BASE_PATH}/${path}`;
+  const url = `${YANDEX_DISK_API_URL}/resources/download`;
 
-  const response = await axios.get(
-    `${YANDEX_DISK_API_URL}/resources/download`,
-    {
-      headers: getHeaders(),
-      params: {
-        path: fullPath,
-      },
+  const maxAttempts = 5;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const response = await axios.get(url, { headers: getHeaders(), params: { path: fullPath } });
+
+      return response.data;
+    } catch (error) {
+      const status = error.response?.status;
+
+      if (status !== 429 || attempt === maxAttempts - 1) {
+        throw error;
+      }
+
+      const retryAfter = error.response?.headers?.['retry-after'];
+
+      let delay = Number(retryAfter) * 1000;
+
+      if (!Number.isFinite(delay) || delay <= 0) {
+        const retryDate = Date.parse(retryAfter);
+
+        delay = Number.isFinite(retryDate) ? retryDate - Date.now() : 0;
+      }
+
+      if (delay <= 0) {
+        delay = Math.min(30000, 1000 * (2 ** attempt));
+      }
+
+      delay += Math.floor(Math.random() * 250);
+
+      console.warn(`[Yandex Disk] Rate limit (429). Retry ${attempt + 1}/${maxAttempts} in ${delay}ms: ${path}`);
+
+      await sleep(delay);
     }
-  );
+  }
 
-  return response.data;
+  throw new Error(`Failed to get download URL: ${path}`);
 }
 
 async function createFolder(path) {
   try {
-    await axios.put(
-      `${YANDEX_DISK_API_URL}/resources`,
-      null,
-      {
-        headers: getHeaders(),
-        params: {
-          path,
-        },
-      }
-    );
+    await axios.put(`${YANDEX_DISK_API_URL}/resources`, null, { headers: getHeaders(), params: { path }, });
 
     return true;
   } catch (error) {
@@ -97,16 +104,7 @@ async function ensureDirectory(path) {
     currentPath += currentPath ? `/${part}` : part;
 
     try {
-      await axios.put(
-        `${YANDEX_DISK_API_URL}/resources`,
-        null,
-        {
-          headers: getHeaders(),
-          params: {
-            path: currentPath,
-          },
-        }
-      );
+      await axios.put(`${YANDEX_DISK_API_URL}/resources`, null, { headers: getHeaders(), params: { path: currentPath }});
 
       console.log('Created Yandex Disk folder:', currentPath);
     } catch (error) {
@@ -142,19 +140,12 @@ async function uploadFile({path, buffer, contentType}) {
   }
 
   await axios.put(uploadInfo.href, buffer, {
-    headers: {
-      'Content-Type': contentType || 'application/octet-stream',
-      'Content-Length': buffer.length,
-    },
+    headers: { 'Content-Type': contentType || 'application/octet-stream', 'Content-Length': buffer.length },
     maxBodyLength: Infinity,
     maxContentLength: Infinity,
   });
 
-  return {
-    path,
-    size: buffer.length,
-    contentType: contentType || 'application/octet-stream',
-  };
+  return { path, size: buffer.length, contentType: contentType || 'application/octet-stream' };
 }
 
 async function createUploadUrl(path, overwrite = true) {
@@ -172,10 +163,7 @@ async function createUploadUrl(path, overwrite = true) {
     throw new Error('Yandex Disk did not return upload URL');
   }
 
-  return {
-    href: uploadInfo.href,
-    path,
-  };
+  return { href: uploadInfo.href, path };
 }
 
 async function deleteFile(path, permanently = false) {
@@ -185,22 +173,9 @@ async function deleteFile(path, permanently = false) {
 
   const fullPath = `${YANDEX_DISK_BASE_PATH}/${path}`;
 
-  const response = await axios.delete(
-    `${YANDEX_DISK_API_URL}/resources`,
-    {
-      headers: getHeaders(),
-      params: {
-        path: fullPath,
-        permanently,
-      },
-    }
-  );
+  const response = await axios.delete(`${YANDEX_DISK_API_URL}/resources`, { headers: getHeaders(), params: { path: fullPath, permanently, }});
 
-  return {
-    path,
-    permanently,
-    status: response.status,
-  };
+  return { path, permanently, status: response.status };
 }
 
 async function updateFile({ path, buffer, contentType }) {
@@ -217,16 +192,7 @@ async function getResource(path) {
   }
 
   const fullPath = `${YANDEX_DISK_BASE_PATH}/${path}`;
-
-  const response = await axios.get(
-    `${YANDEX_DISK_API_URL}/resources`,
-    {
-      headers: getHeaders(),
-      params: {
-        path: fullPath,
-      },
-    }
-  );
+  const response = await axios.get(`${YANDEX_DISK_API_URL}/resources`, { headers: getHeaders(), params: { path: fullPath } });
 
   return response.data;
 }
@@ -237,18 +203,7 @@ async function listResources(path) {
   let offset = 0;
 
   while (true) {
-    const response = await axios.get(
-      `${YANDEX_DISK_API_URL}/resources`,
-      {
-        headers: getHeaders(),
-        params: {
-          path: `${YANDEX_DISK_BASE_PATH}/${path}`,
-          limit,
-          offset,
-        },
-      }
-    );
-
+    const response = await axios.get(`${YANDEX_DISK_API_URL}/resources`, { headers: getHeaders(), params: { path: `${YANDEX_DISK_BASE_PATH}/${path}`, limit, offset }});
     const page = response.data._embedded?.items || [];
     items.push(...page);
 

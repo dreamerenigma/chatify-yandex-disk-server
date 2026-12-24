@@ -1,9 +1,7 @@
 const yandexDisk = require('./yandex-disk.service');
-
 const CACHE_TTL = 15 * 60 * 1000;
 const STICKERS_PATH = 'stickers';
-const ALLOWED_EXTENSIONS = new Set(['.gif', '.png']);
-
+const ALLOWED_EXTENSIONS = new Set(['.gif', '.png', '.webm']);
 const stickerPackCache = new Map();
 const pendingRequests = new Map();
 
@@ -41,10 +39,7 @@ function getCachedPack(packId) {
 }
 
 function setCachedPack(packId, data) {
-  stickerPackCache.set(packId, {
-    data,
-    expiresAt: Date.now() + CACHE_TTL,
-  });
+  stickerPackCache.set(packId, { data, expiresAt: Date.now() + CACHE_TTL });
 }
 
 function clearPackCache(packId) {
@@ -85,12 +80,7 @@ async function getStickerPacks() {
         previewUrl = download.href;
       }
 
-      return {
-        id: folder.name,
-        name: folder.name,
-        previewUrl,
-        stickerCount: files.length,
-      };
+      return { id: folder.name, name: folder.name, previewUrl, stickerCount: files.length };
     })
   );
 }
@@ -135,32 +125,23 @@ async function loadStickerPack(packId) {
   const files = await getStickerFiles(packId);
   const metadata = await getStickerPackMetadata(packId);
 
-  const stickers = await Promise.all(
-    files.map(async file => {
-      const path = `${STICKERS_PATH}/${packId}/${file.name}`;
-      const download = await yandexDisk.getDownloadUrl(path);
+  const stickers = await mapWithConcurrency(files, 2, async file => {
+    const path = `${STICKERS_PATH}/${packId}/${file.name}`;
+    const download = await yandexDisk.getDownloadUrl(path);
 
-      return {
-        id: getFileId(file.name),
-        filename: file.name,
-        format: file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase(),
-        path,
-        url: download.href,
-        size: file.size || 0,
-      };
-    })
-  );
+    return {
+      id: getFileId(file.name),
+      filename: file.name,
+      format: file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase(),
+      path,
+      url: download.href,
+      size: file.size || 0
+    };
+  });
 
   const totalSize = stickers.reduce((total, sticker) => total + sticker.size, 0);
 
-  return {
-    id: packId,
-    name: metadata.name,
-    description: metadata.description,
-    stickerCount: stickers.length,
-    totalSize,
-    stickers,
-  };
+  return { id: packId, name: metadata.name, description: metadata.description, stickerCount: stickers.length, totalSize, stickers };
 }
 
 async function getStickerPackMetadata(packId) {
@@ -168,7 +149,6 @@ async function getStickerPackMetadata(packId) {
 
   try {
     const download = await yandexDisk.getDownloadUrl(path);
-
     const response = await fetch(download.href);
 
     if (!response.ok) {
@@ -177,22 +157,36 @@ async function getStickerPackMetadata(packId) {
 
     const metadata = await response.json();
 
-    return {
-      name: metadata.name || packId,
-      description: metadata.description || '',
-    };
+    return { name: metadata.name || packId, description: metadata.description || '' };
   } catch (error) {
     console.error(`Failed to load metadata for ${packId}:`, error.message);
 
-    return {
-      name: packId,
-      description: '',
-    };
+    return { name: packId, description: '' };
   }
 }
 
-module.exports = {
-  getStickerPacks,
-  getStickerPack,
-  clearPackCache,
-};
+async function mapWithConcurrency(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  const workers = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      while (true) {
+        const index = nextIndex++;
+
+        if (index >= items.length) {
+          return;
+        }
+
+        results[index] = await mapper(items[index], index);
+      }
+    }
+  );
+
+  await Promise.all(workers);
+
+  return results;
+}
+
+module.exports = { getStickerPacks, getStickerPack, clearPackCache };
