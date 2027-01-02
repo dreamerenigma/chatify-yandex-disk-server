@@ -1,7 +1,7 @@
 services:
-  chatify-api:
+  chatify-yandex-disk-server:
     build: .
-    container_name: chatify-api
+    container_name: chatify-yandex-disk-server
     restart: unless-stopped
 
     env_file:
