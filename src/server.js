@@ -2,7 +2,7 @@ require('dotenv').config();
 
 const express = require('express');
 const multer = require('multer');
-const { getDiskInfo, getDownloadUrl, uploadFile, createUploadUrl, deleteFile, updateFile } = require('./services/yandex-disk.service');
+const { getDiskInfo, getDownloadUrl, uploadFile, createUploadUrl, deleteFile, updateFile, getResource } = require('./services/yandex-disk.service');
 const stickerRoutes = require('./routes/sticker-routes');
 
 const app = express();
@@ -13,10 +13,7 @@ app.use('/api/stickers', stickerRoutes);
 
 const PORT = process.env.PORT || 3000;
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 100 * 1024 * 1024 },
-});
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
 app.get('/', (req, res) => {
   res.json({ success: true, service: 'chatify-yandex-disk-server', status: 'running' });
@@ -59,6 +56,30 @@ app.get('/api/yandex-disk/url', async (req, res) => {
     console.error('Yandex Disk download URL error:', error.response?.data || error.message);
 
     res.status(500).json({ success: false, message: 'Failed to get Yandex Disk download URL', error: error.response?.data || error.message });
+  }
+});
+
+app.get('/api/yandex-disk/size', async (req, res) => {
+  try {
+    const { path } = req.query;
+
+    if (typeof path !== 'string' || !path.trim() || path.startsWith('/') || path.includes('..') || path.includes('\\')) {
+      return res.status(400).json({ success: false, message: 'Invalid path' });
+    }
+
+    const resource = await getResource(path);
+
+    if (resource.type !== 'file') {
+      return res.status(400).json({ success: false, message: 'Resource is not a file' });
+    }
+
+    return res.status(200).json({ success: true, data: { path, size: resource.size, contentType: resource.mime_type } });
+  } catch (error) {
+    console.error('Yandex Disk file size error:', error.response?.data || error.message);
+
+    const status = error.response?.status === 404 ? 404 : 500;
+
+    return res.status(status).json({ success: false, message: 'Failed to get file size' });
   }
 });
 
