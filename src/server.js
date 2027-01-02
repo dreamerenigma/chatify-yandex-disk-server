@@ -60,9 +60,9 @@ app.get('/api/yandex-disk/url', async (req, res) => {
 });
 
 app.get('/api/yandex-disk/size', async (req, res) => {
-  try {
-    const { path } = req.query;
+  const { path } = req.query;
 
+  try {
     if (typeof path !== 'string' || !path.trim() || path.startsWith('/') || path.includes('..') || path.includes('\\')) {
       return res.status(400).json({ success: false, message: 'Invalid path' });
     }
@@ -70,14 +70,21 @@ app.get('/api/yandex-disk/size', async (req, res) => {
     const resource = await getResource(path);
 
     if (resource.type !== 'file') {
-      return res.status(400).json({ success: false, message: 'Resource is not a file' });
+      return res.status(400).json({ success: false, message: 'Resource is not a file',
+      });
     }
 
-    return res.status(200).json({ success: true, data: { path, size: resource.size, contentType: resource.mime_type } });
-  } catch (error) {
-    console.error('Yandex Disk file size error:', error.response?.data || error.message);
+    if (typeof resource.size !== 'number') {
+      throw new Error(`Invalid resource size: ${resource.size}`);
+    }
 
-    const status = error.response?.status === 404 ? 404 : 500;
+    return res.status(200).json({ success: true, data: { path, size: resource.size, contentType: resource.mime_type }});
+  } catch (error) {
+    console.error('YANDEX DISK SIZE ERROR:', { message: error.message, status: error.response?.status, data: error.response?.data, path });
+
+    const upstreamStatus = error.response?.status;
+
+    const status = upstreamStatus === 404 ? 404 : upstreamStatus === 429 ? 429 : 502;
 
     return res.status(status).json({ success: false, message: 'Failed to get file size' });
   }
